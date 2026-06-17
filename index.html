@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stock Redirect</title>
+    <meta name="description" content="Stock ticker redirect endpoint">
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            background: #f5f5f5;
+            color: #222;
+        }
+        .container {
+            text-align: center;
+            padding: 2rem;
+            max-width: 500px;
+        }
+        .status {
+            font-size: 1.2rem;
+            margin-bottom: 1rem;
+        }
+        .countdown {
+            font-weight: 600;
+            color: #0066cc;
+        }
+        a {
+            color: #0066cc;
+            text-decoration: none;
+        }
+        a:hover {
+            text-decoration: underline;
+        }
+        .cancel-btn {
+            display: inline-block;
+            margin-top: 0.8rem;
+            font-size: 0.9rem;
+            cursor: pointer;
+            color: #c00;
+        }
+        .url-display {
+            word-break: break-all;
+            font-size: 0.85rem;
+            color: #444;
+            margin: 0.5rem 0;
+        }
+        code {
+            background: #eee;
+            padding: 0.15em 0.4em;
+            border-radius: 3px;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+    <div class="container" id="app">
+        <!-- Content will be injected dynamically -->
+    </div>
+
+    <script>
+        (function() {
+            const CONFIG = {
+                defaultProvider: 'yahoo',
+                redirectDelay: 2500,
+                supportedProviders: ['yahoo', 'google', 'tradingview', 'marketwatch'],
+                urlTemplates: {
+                    yahoo: 'https://finance.yahoo.com/quote/{symbol}/',
+                    google: 'https://www.google.com/finance/quote/{symbol}:',
+                    tradingview: 'https://www.tradingview.com/symbols/{symbol}/',
+                    marketwatch: 'https://www.marketwatch.com/investing/stock/{symbol}',
+                },
+                providerNames: {
+                    yahoo: 'Yahoo Finance',
+                    google: 'Google Finance',
+                    tradingview: 'TradingView',
+                    marketwatch: 'MarketWatch',
+                },
+            };
+
+            function getQueryParams() {
+                const params = new URLSearchParams(window.location.search);
+                return {
+                    symbol: params.get('symbol') || params.get('ticker') || params.get('s') || null,
+                    provider: params.get('provider') || params.get('p') || params.get('source') || CONFIG.defaultProvider,
+                    noRedirect: params.has('noredirect') || params.has('nr') || params.has('manual'),
+                    exchange: params.get('exchange') || params.get('ex') || null,
+                };
+            }
+
+            function sanitizeSymbol(raw) {
+                if (!raw) return null;
+                let cleaned = raw.trim().replace(/['"`]/g, '').toUpperCase();
+                const colonIndex = cleaned.indexOf(':');
+                if (colonIndex > 0 && colonIndex < 8) {
+                    cleaned = cleaned.substring(colonIndex + 1);
+                }
+                const validPattern = /^[A-Z0-9.\-^]+$/;
+                if (!validPattern.test(cleaned) || cleaned.length > 10 || cleaned.length < 1) {
+                    return null;
+                }
+                return cleaned;
+            }
+
+            function validateProvider(prov) {
+                const normalized = (prov || '').toLowerCase().trim();
+                if (CONFIG.supportedProviders.includes(normalized)) return normalized;
+                const aliases = {
+                    'yf': 'yahoo', 'yahoo finance': 'yahoo',
+                    'gf': 'google', 'google finance': 'google',
+                    'tv': 'tradingview', 'trading view': 'tradingview',
+                    'mw': 'marketwatch', 'market watch': 'marketwatch',
+                };
+                return aliases[normalized] || CONFIG.defaultProvider;
+            }
+
+            function buildRedirectUrl(symbol, provider, exchange) {
+                let template = CONFIG.urlTemplates[provider] || CONFIG.urlTemplates[CONFIG.defaultProvider];
+                let finalSymbol = symbol;
+                if (exchange && (provider === 'tradingview' || provider === 'google')) {
+                    finalSymbol = exchange.toUpperCase() + ':' + symbol;
+                }
+                return template.replace('{symbol}', finalSymbol);
+            }
+
+            const app = document.getElementById('app');
+            let countdownTimer = null;
+            let redirectTimeout = null;
+            let isCancelled = false;
+
+            function render(message, countdownHtml = '', cancelVisible = false, manualUrl = null) {
+                let html = `<div class="status">${message}</div>`;
+                if (countdownHtml) html += `<div class="countdown">${countdownHtml}</div>`;
+                if (cancelVisible) {
+                    html += `<span class="cancel-btn" id="cancelRedirect">Cancel redirect</span>`;
+                }
+                if (manualUrl) {
+                    html += `<div class="url-display">Manual redirect: <a href="${manualUrl}">${manualUrl}</a></div>`;
+                }
+                app.innerHTML = html;
+
+                if (cancelVisible) {
+                    document.getElementById('cancelRedirect').addEventListener('click', cancelRedirect);
+                }
+            }
+
+            window.cancelRedirect = function() {
+                isCancelled = true;
+                if (countdownTimer) clearInterval(countdownTimer);
+                if (redirectTimeout) clearTimeout(redirectTimeout);
+                const params = getQueryParams();
+                const symbol = sanitizeSymbol(params.symbol);
+                if (symbol) {
+                    const provider = validateProvider(params.provider);
+                    const url = buildRedirectUrl(symbol, provider, params.exchange);
+                    render('⏸ Redirect cancelled.', '', false, url);
+                } else {
+                    render('⏸ Redirect cancelled. No valid symbol.');
+                }
+            };
+
+            function performRedirect(url) {
+                window.location.replace(url);
+            }
+
+            function startCountdown(seconds, redirectUrl) {
+                if (isCancelled) return;
+                if (seconds === 0) {
+                    performRedirect(redirectUrl);
+                    return;
+                }
+
+                let remaining = Math.ceil(seconds / 1000);
+                const updateCountdown = () => {
+                    if (isCancelled) return;
+                    if (remaining <= 0) {
+                        render('🚀 Redirecting now…');
+                        performRedirect(redirectUrl);
+                        return;
+                    }
+                    render('⏳ Redirecting…', `in <strong>${remaining}</strong> second${remaining !== 1 ? 's' : ''}…`, true);
+                    remaining--;
+                };
+                updateCountdown();
+                countdownTimer = setInterval(updateCountdown, 1000);
+                redirectTimeout = setTimeout(() => {
+                    if (!isCancelled) performRedirect(redirectUrl);
+                }, seconds);
+            }
+
+            function init() {
+                const params = getQueryParams();
+                if (!params.symbol) {
+                    render('⚠ Missing symbol. Use <code>?symbol=AAPL</code>');
+                    return;
+                }
+
+                const symbol = sanitizeSymbol(params.symbol);
+                if (!symbol) {
+                    render(`❌ Invalid ticker: "${params.symbol}"`);
+                    return;
+                }
+
+                const provider = validateProvider(params.provider);
+                const redirectUrl = buildRedirectUrl(symbol, provider, params.exchange);
+                const providerName = CONFIG.providerNames[provider];
+
+                if (params.noRedirect) {
+                    render(`🛑 Manual mode — redirect paused.`, '', false, redirectUrl);
+                    return;
+                }
+
+                render(`⏳ Redirecting to ${providerName} for <strong>${symbol}</strong>…`, '', true);
+                startCountdown(CONFIG.redirectDelay, redirectUrl);
+            }
+
+            init();
+        })();
+    </script>
+</body>
+</html>
